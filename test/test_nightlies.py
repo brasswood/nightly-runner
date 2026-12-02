@@ -353,19 +353,32 @@ class TestCli(unittest.TestCase):
         with self.assertRaises(SystemExit):
             cli.build_parser().parse_args(["list", "feature", "2026-04-20"])
 
+    def test_cmd_list_ands_date_branch_and_commit_filters(self) -> None:
+        reports = [
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 15).timestamp()), "feature/test", "abcdef01", "", "https://reports/one"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 8, 59).timestamp()), "feature/test", "abcdef02", "", "https://reports/before"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 0).timestamp()), "feature/test", "abcdef04", "", "https://reports/start"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 30).timestamp()), "feature/test", "abcdef05", "", "https://reports/end"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 20).timestamp()), "main", "abcdef01", "", "https://reports/branch"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 20).timestamp()), "feature/test", "12345678", "", "https://reports/commit"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 31).timestamp()), "feature/test", "abcdef03", "", "https://reports/after"),
+        ]
         with (
-            mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
+            mock.patch.object(cli, "fetch_report_records", return_value=reports),
             mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
         ):
-            args = cli.build_parser().parse_args(["list", "taylor-order0", "2026-04-20", "090832"])
             rc = cli.cmd_list(
-                self.client_config(),
-                "herbie",
-                cli.RunSelector(args.branch, args.date, args.time),
+                self.client_config(), "herbie", ["2026-04-20", "09:00"], ["2026-04-20", "09:30"],
+                "feature/test", "abcdef0",
             )
 
         self.assertEqual(rc, 0)
-        self.assertEqual(stdout.getvalue(), "2026-04-20 09:08:32 taylor-order0\n")
+        self.assertEqual(
+            stdout.getvalue(),
+            "2026-04-20 09:30 feature/test abcdef05 https://reports/end\n"
+            "2026-04-20 09:15 feature/test abcdef01 https://reports/one\n"
+            "2026-04-20 09:00 feature/test abcdef04 https://reports/start\n",
+        )
 
     def test_cmd_list_accepts_partial_date_filters(self) -> None:
         entries = [
