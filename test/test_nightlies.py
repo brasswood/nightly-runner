@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 import configparser
+import datetime
 import gzip
 import io
 import json
@@ -750,14 +751,14 @@ class TestCli(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "+ abcdef1 report\n")
 
     def test_main_list_without_branch_does_not_default_to_current_branch(self) -> None:
-        entries = [
-            log_name(
-                name="2026-04-19-123456-1-herbie-main.log",
-                url="/logs/main.log",
+        reports = [
+            cli.ReportRecord(
+                int(datetime.datetime(2026, 4, 19, 12, 34).timestamp()), "main", "abcdef12", "",
+                "https://reports/main",
             ),
-            log_name(
-                name="2026-04-20-090832-1-herbie-feature.log",
-                url="/logs/feature.log",
+            cli.ReportRecord(
+                int(datetime.datetime(2026, 4, 20, 9, 8).timestamp()), "feature", "12345678", "",
+                "https://reports/feature",
             ),
         ]
 
@@ -765,7 +766,7 @@ class TestCli(unittest.TestCase):
             mock.patch.object(cli, "load_client_config", return_value=self.client_config()),
             mock.patch.object(cli, "infer_repo", return_value="herbie"),
             mock.patch.object(cli, "current_branch") as current_branch,
-            mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
+            mock.patch.object(cli, "fetch_report_records", return_value=reports),
             mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
         ):
             rc = cli.main(["list"])
@@ -774,8 +775,8 @@ class TestCli(unittest.TestCase):
         current_branch.assert_not_called()
         self.assertEqual(
             stdout.getvalue(),
-            "2026-04-19 12:34:56 main\n"
-            "2026-04-20 09:08:32 feature\n",
+            "2026-04-20 09:08 feature 12345678 https://reports/feature\n"
+            "2026-04-19 12:34 main abcdef12 https://reports/main\n",
         )
 
     def test_parse_log_entries_reads_api_response(self) -> None:
