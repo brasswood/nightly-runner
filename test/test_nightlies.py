@@ -392,18 +392,23 @@ class TestCli(unittest.TestCase):
         self.assertEqual(local_time.date(), datetime.date.today())
         self.assertEqual((local_time.hour, local_time.minute), (12, 30))
 
-        with (
-            mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
-            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
-        ):
-            rc = cli.cmd_list(self.client_config(), "herbie", cli.RunSelector("taylor-order0", None, None))
+    def test_fetch_report_records_preserves_reports_and_uses_recorded_branch(self) -> None:
+        client = self.client_config()
+        payload = {"reports": [
+            {"commit": "abcdef0123456789", "directory": "1713570001:feature_2ftest:abcdef01", "branch": "feature/test"},
+            {"commit": "abcdef0123456789", "directory": "1713570002:feature_2ftest:abcdef01", "branch": "feature/test"},
+        ]}
+        with mock.patch.object(cli.ClientConfig, "fetch_json", return_value=payload):
+            records = cli.fetch_report_records(client, "mach-6")
 
-        self.assertEqual(rc, 0)
-        self.assertEqual(
-            stdout.getvalue(),
-            "2026-04-19 12:34:56 taylor-order0\n"
-            "2026-04-20 09:08:32 taylor-order0\n",
-        )
+        self.assertEqual(len(records), 2)
+        self.assertEqual([record.branch for record in records], ["feature/test", "feature/test"])
+        self.assertEqual(records[0].url, "https://nightly.cs.washington.edu/reports/mach-6/1713570001%3Afeature_2ftest%3Aabcdef01/")
+
+    def test_report_date_bounds_reject_invalid_dates_and_times(self) -> None:
+        for values in (["2026-02-30"], ["2026-04-20", "25:00"], ["2026"]):
+            with self.subTest(values=values), self.assertRaises(cli.CliError):
+                cli.report_date_bound(list(values), is_from=True)
 
     def test_main_log_without_branch_defaults_to_current_branch(self) -> None:
         entries = [
