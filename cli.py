@@ -1504,9 +1504,9 @@ def main(argv: list[str] | None = None) -> int:
             args.branch = current_branch(".")
         if args.command == "start":
             return cmd_start(client_config, repo, args.branch, args.wait)
-        selector = RunSelector(args.branch, args.date, args.time)
         if args.command == "list":
-            return cmd_list(client_config, repo, selector)
+            return cmd_list(client_config, repo, args.from_date, args.to_date, args.branch, args.commit)
+        selector = RunSelector(args.branch, args.date, args.time)
         if args.command == "log":
             return cmd_log(client_config, repo, selector, args.follow)
         if args.command == "status":
