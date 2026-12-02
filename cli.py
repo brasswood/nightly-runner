@@ -237,7 +237,40 @@ class ReportSummary:
     latest_url: str
 
 
-REPORT_DIRECTORY_RE = re.compile(r"(?P<timestamp>[0-9]+):[^/:\\]+:(?P<commit>[0-9a-f]{7,40})")
+@dataclass(frozen=True)
+class ReportRecord:
+    timestamp: int
+    branch: str
+    commit: str
+    directory: str
+    url: str
+
+
+REPORT_DIRECTORY_RE = re.compile(
+    r"(?P<timestamp>[0-9]+):(?P<branch>[^/:\\]+):(?P<commit>[0-9a-f]{7,40})"
+)
+
+
+def make_report_record(
+    commit: str,
+    directory: str,
+    branch: str | None,
+    client_config: ClientConfig,
+    repo: str,
+) -> ReportRecord:
+    match = REPORT_DIRECTORY_RE.fullmatch(directory)
+    if match is None or not (commit.startswith(match["commit"]) or match["commit"].startswith(commit)):
+        raise CliError("invalid report response")
+    if branch is None:
+        branch = match["branch"].replace("_25", "%").replace("_2f", "/")
+    path = REPORTS_PATH + urllib.parse.quote(repo, safe="") + "/" + urllib.parse.quote(directory, safe="") + "/"
+    return ReportRecord(
+        int(match["timestamp"]),
+        branch,
+        commit,
+        directory,
+        urllib.parse.urljoin(client_config.index_url, path),
+    )
 
 
 def summarize_report_entries(
