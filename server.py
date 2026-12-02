@@ -201,13 +201,19 @@ def report_entries(reports_dir: Path, repo: str) -> list[dict[str, str]]:
         if not report_dir.is_dir():
             continue
         info_path = report_dir / "nightly_info.json"
+        branch = None
         if info_path.is_file():
             with info_path.open() as info_file:
-                commit = json.load(info_file).get("commit")
+                info = json.load(info_file)
+            commit = info.get("commit")
+            branch = info.get("branch")
         else:
             commit = report_dir.name.rsplit(":", 1)[-1]
         if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,40}", commit):
-            reports.append({"commit": commit, "directory": report_dir.name})
+            report = {"commit": commit, "directory": report_dir.name}
+            if isinstance(branch, str):
+                report["branch"] = branch
+            reports.append(report)
     return sorted(reports, key=lambda report: (report["commit"], report["directory"]))
 
 
