@@ -301,26 +301,32 @@ def summarize_report_entries(
 
 
 def parse_report_entries(payload: dict[str, object], client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+    records = parse_report_records(payload, client_config, repo)
+    return summarize_report_entries(((record.commit, record.directory) for record in records), client_config, repo)
+
+
+def parse_report_records(
+    payload: dict[str, object], client_config: ClientConfig, repo: str,
+) -> list[ReportRecord]:
     reports = payload.get("reports")
     if not isinstance(reports, list):
         raise CliError("invalid report response")
-    entries: list[tuple[str, str]] = []
+    records: list[ReportRecord] = []
     for report in reports:
         if not isinstance(report, dict):
             raise CliError("invalid report response")
         commit = report.get("commit")
         directory = report.get("directory")
+        branch = report.get("branch")
         if (
             not isinstance(commit, str)
             or not re.fullmatch(r"[0-9a-f]{7,40}", commit)
             or not isinstance(directory, str)
+            or (branch is not None and not isinstance(branch, str))
         ):
             raise CliError("invalid report response")
-        match = REPORT_DIRECTORY_RE.fullmatch(directory)
-        if match is None or not (commit.startswith(match["commit"]) or match["commit"].startswith(commit)):
-            raise CliError("invalid report response")
-        entries.append((commit, directory))
-    return summarize_report_entries(entries, client_config, repo)
+        records.append(make_report_record(commit, directory, branch, client_config, repo))
+    return records
 
 
 class ReportDirectoryParser(HTMLParser):
@@ -334,20 +340,25 @@ class ReportDirectoryParser(HTMLParser):
 
 
 def parse_report_directory_index(index: str, client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+    records = parse_report_directory_records(index, client_config, repo)
+    return summarize_report_entries(((record.commit, record.directory) for record in records), client_config, repo)
+
+
+def parse_report_directory_records(index: str, client_config: ClientConfig, repo: str) -> list[ReportRecord]:
     parser = ReportDirectoryParser()
     parser.feed(index)
-    entries: list[tuple[str, str]] = []
+    records: list[ReportRecord] = []
     for href in parser.hrefs:
         path = urllib.parse.urlsplit(href).path
         if path.endswith("/"):
             name = urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1])
             match = REPORT_DIRECTORY_RE.fullmatch(name)
             if match:
-                entries.append((match["commit"], name))
-    return summarize_report_entries(entries, client_config, repo)
+                records.append(make_report_record(match["commit"], name, None, client_config, repo))
+    return records
 
 
-def fetch_report_summaries(client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+def fetch_report_records(client_config: ClientConfig, repo: str) -> list[ReportRecord]:
     query = urllib.parse.urlencode({"repo": repo})
     index_path = REPORTS_PATH + urllib.parse.quote(repo, safe="") + "/"
     try:
@@ -355,10 +366,15 @@ def fetch_report_summaries(client_config: ClientConfig, repo: str) -> list[Repor
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
-        return parse_report_directory_index(client_config.fetch(index_path), client_config, repo)
+        return parse_report_directory_records(client_config.fetch(index_path), client_config, repo)
     if "reports" not in payload:
-        return parse_report_directory_index(client_config.fetch(index_path), client_config, repo)
-    return parse_report_entries(payload, client_config, repo)
+        return parse_report_directory_records(client_config.fetch(index_path), client_config, repo)
+    return parse_report_records(payload, client_config, repo)
+
+
+def fetch_report_summaries(client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+    records = fetch_report_records(client_config, repo)
+    return summarize_report_entries(((record.commit, record.directory) for record in records), client_config, repo)
 
 
 def resolve_history_report_revisions(
