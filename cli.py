@@ -1174,6 +1174,45 @@ def cmd_download(client_config: ClientConfig, repo: str, selector: RunSelector) 
     return 0
 
 
+def report_date_bound(values: list[str] | None, *, is_from: bool) -> float | None:
+    if values is None:
+        return None
+    option = "--from-date" if is_from else "--to-date"
+    if len(values) > 2:
+        raise CliError(f"{option} accepts a date and optional time")
+
+    report_date = datetime.date.today()
+    time_value: str | None = None
+    if values:
+        first = values[0]
+        if ":" in first:
+            if len(values) != 1:
+                raise CliError(f"{option} time cannot be followed by another value")
+            time_value = first
+        else:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", first):
+                raise CliError(f"{option} date must use YYYY-MM-DD")
+            try:
+                report_date = datetime.date.fromisoformat(first)
+            except ValueError as exc:
+                raise CliError(f"{option} date must use YYYY-MM-DD") from exc
+            if len(values) == 2:
+                time_value = values[1]
+
+    if time_value is not None:
+        if not re.fullmatch(r"[0-9]{2}:[0-9]{2}", time_value):
+            raise CliError(f"{option} time must use HH:MM")
+        try:
+            report_time = datetime.time.fromisoformat(time_value)
+        except ValueError as exc:
+            raise CliError(f"{option} time must use HH:MM") from exc
+        return datetime.datetime.combine(report_date, report_time).timestamp()
+    if is_from:
+        return datetime.datetime.combine(report_date, datetime.time.min).timestamp()
+    next_day = report_date + datetime.timedelta(days=1)
+    return datetime.datetime.combine(next_day, datetime.time.min).timestamp() - 1
+
+
 def cmd_list(
     client_config: ClientConfig,
     repo: str,
