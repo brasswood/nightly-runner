@@ -20,6 +20,19 @@ uvx nightlies status main
 uvx nightlies download main
 ```
 
+`list` shows every published report with its local date and time, branch,
+commit, and report URL. Combine any of these options to filter the results:
+
+```bash
+uvx nightlies list --from-date 2026-04-20 09:00 --to-date 2026-04-21
+uvx nightlies list --branch main --commit deadbeef
+uvx nightlies list --from-date 12:30
+```
+
+Dates use `YYYY-MM-DD` and times use `HH:MM` in the machine's local timezone.
+Omit the time to include the full date; omit the date to use today. A date
+option with no values also means today.
+
 `history` shows `git log --graph --oneline` output. Commits with a published
 nightly report use a `+`; when color is enabled, the plus is bold green and the
 commit hash through the message is bold-underlined and linked to the latest

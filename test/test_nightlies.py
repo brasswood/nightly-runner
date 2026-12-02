@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 import configparser
+import datetime
 import gzip
 import io
 import json
@@ -340,96 +341,75 @@ class TestCli(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(stderr.getvalue(), "error: curl failed with exit status 22\n")
 
-    def test_cmd_list_accepts_branch_date_and_time_filters(self) -> None:
-        entries = [
-            log_name(
-                name="2026-04-19-123456-1-herbie-main.log",
-                url="/logs/main.log",
-            ),
-            log_name(
-                name="2026-04-19-123456-1-herbie-taylor-order0.log",
-                url="/logs/taylor-old.log",
-            ),
-            log_name(
-                name="2026-04-20-090832-1-herbie-taylor-order0.log",
-                url="/logs/taylor-new.log",
-            ),
-        ]
+    def test_list_parser_accepts_optional_report_filters(self) -> None:
+        args = cli.build_parser().parse_args([
+            "list", "--from-date", "2026-04-20", "09:00", "--to-date", "12:30",
+            "--branch", "feature/test", "--commit", "deadbeef",
+        ])
 
+        self.assertEqual(args.from_date, ["2026-04-20", "09:00"])
+        self.assertEqual(args.to_date, ["12:30"])
+        self.assertEqual(args.branch, "feature/test")
+        self.assertEqual(args.commit, "deadbeef")
+        with self.assertRaises(SystemExit):
+            cli.build_parser().parse_args(["list", "feature", "2026-04-20"])
+
+    def test_cmd_list_ands_date_branch_and_commit_filters(self) -> None:
+        reports = [
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 15).timestamp()), "feature/test", "abcdef01", "", "https://reports/one"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 8, 59).timestamp()), "feature/test", "abcdef02", "", "https://reports/before"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 0).timestamp()), "feature/test", "abcdef04", "", "https://reports/start"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 30).timestamp()), "feature/test", "abcdef05", "", "https://reports/end"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 20).timestamp()), "main", "abcdef01", "", "https://reports/branch"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 20).timestamp()), "feature/test", "12345678", "", "https://reports/commit"),
+            cli.ReportRecord(int(datetime.datetime(2026, 4, 20, 9, 31).timestamp()), "feature/test", "abcdef03", "", "https://reports/after"),
+        ]
         with (
-            mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
+            mock.patch.object(cli, "fetch_report_records", return_value=reports),
             mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
         ):
-            args = cli.build_parser().parse_args(["list", "taylor-order0", "2026-04-20", "090832"])
             rc = cli.cmd_list(
-                self.client_config(),
-                "herbie",
-                cli.RunSelector(args.branch, args.date, args.time),
+                self.client_config(), "herbie", ["2026-04-20", "09:00"], ["2026-04-20", "09:30"],
+                "feature/test", "abcdef0",
             )
-
-        self.assertEqual(rc, 0)
-        self.assertEqual(stdout.getvalue(), "2026-04-20 09:08:32 taylor-order0\n")
-
-    def test_cmd_list_accepts_partial_date_filters(self) -> None:
-        entries = [
-            log_name(
-                name="2026-08-19-123456-1-herbie-taylor-order0.log",
-                url="/logs/august.log",
-            ),
-            log_name(
-                name="2026-09-20-123456-1-herbie-taylor-order0.log",
-                url="/logs/september.log",
-            ),
-            log_name(
-                name="2027-08-21-123456-1-herbie-taylor-order0.log",
-                url="/logs/next-year.log",
-            ),
-        ]
-
-        with mock.patch.object(
-            cli,
-            "iter_entries",
-            side_effect=lambda *_args: iter(reversed(entries)),
-        ):
-            for date, expected in (
-                ("2026", "2026-08-19 12:34:56 taylor-order0\n2026-09-20 12:34:56 taylor-order0\n"),
-                ("2026-08", "2026-08-19 12:34:56 taylor-order0\n"),
-            ):
-                with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
-                    args = cli.build_parser().parse_args(["list", "taylor-order0", date])
-                    rc = cli.cmd_list(
-                        self.client_config(),
-                        "herbie",
-                        cli.RunSelector(args.branch, args.date, args.time),
-                    )
-
-                self.assertEqual(rc, 0)
-                self.assertEqual(stdout.getvalue(), expected)
-
-    def test_cmd_list_branch_lists_all_matching_runs(self) -> None:
-        entries = [
-            log_name(
-                name="2026-04-19-123456-1-herbie-taylor-order0.log",
-                url="/logs/taylor-old.log",
-            ),
-            log_name(
-                name="2026-04-20-090832-1-herbie-taylor-order0.log",
-                url="/logs/taylor-new.log",
-            ),
-        ]
-
-        with (
-            mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
-            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
-        ):
-            rc = cli.cmd_list(self.client_config(), "herbie", cli.RunSelector("taylor-order0", None, None))
 
         self.assertEqual(rc, 0)
         self.assertEqual(
             stdout.getvalue(),
-            "2026-04-19 12:34:56 taylor-order0\n"
-            "2026-04-20 09:08:32 taylor-order0\n",
+            "2026-04-20 09:30 feature/test abcdef05 https://reports/end\n"
+            "2026-04-20 09:15 feature/test abcdef01 https://reports/one\n"
+            "2026-04-20 09:00 feature/test abcdef04 https://reports/start\n",
         )
+
+    def test_report_date_bounds_include_whole_days_and_allow_time_only(self) -> None:
+        start = cli.report_date_bound(["2026-04-20"], is_from=True)
+        end = cli.report_date_bound(["2026-04-20"], is_from=False)
+        self.assertEqual(start, datetime.datetime(2026, 4, 20).timestamp())
+        self.assertEqual(end, datetime.datetime(2026, 4, 21).timestamp() - 1)
+
+        time_only = cli.report_date_bound(["12:30"], is_from=True)
+        assert time_only is not None
+        local_time = datetime.datetime.fromtimestamp(time_only).astimezone()
+        self.assertEqual(local_time.date(), datetime.date.today())
+        self.assertEqual((local_time.hour, local_time.minute), (12, 30))
+
+    def test_fetch_report_records_preserves_reports_and_uses_recorded_branch(self) -> None:
+        client = self.client_config()
+        payload = {"reports": [
+            {"commit": "abcdef0123456789", "directory": "1713570001:feature_2ftest:abcdef01", "branch": "feature/test"},
+            {"commit": "abcdef0123456789", "directory": "1713570002:feature_2ftest:abcdef01", "branch": "feature/test"},
+        ]}
+        with mock.patch.object(cli.ClientConfig, "fetch_json", return_value=payload):
+            records = cli.fetch_report_records(client, "mach-6")
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual([record.branch for record in records], ["feature/test", "feature/test"])
+        self.assertEqual(records[0].url, "https://nightly.cs.washington.edu/reports/mach-6/1713570001%3Afeature_2ftest%3Aabcdef01/")
+
+    def test_report_date_bounds_reject_invalid_dates_and_times(self) -> None:
+        for values in (["2026-02-30"], ["2026-04-20", "25:00"], ["2026"]):
+            with self.subTest(values=values), self.assertRaises(cli.CliError):
+                cli.report_date_bound(list(values), is_from=True)
 
     def test_main_log_without_branch_defaults_to_current_branch(self) -> None:
         entries = [
@@ -771,14 +751,14 @@ class TestCli(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "+ abcdef1 report\n")
 
     def test_main_list_without_branch_does_not_default_to_current_branch(self) -> None:
-        entries = [
-            log_name(
-                name="2026-04-19-123456-1-herbie-main.log",
-                url="/logs/main.log",
+        reports = [
+            cli.ReportRecord(
+                int(datetime.datetime(2026, 4, 19, 12, 34).timestamp()), "main", "abcdef12", "",
+                "https://reports/main",
             ),
-            log_name(
-                name="2026-04-20-090832-1-herbie-feature.log",
-                url="/logs/feature.log",
+            cli.ReportRecord(
+                int(datetime.datetime(2026, 4, 20, 9, 8).timestamp()), "feature", "12345678", "",
+                "https://reports/feature",
             ),
         ]
 
@@ -786,7 +766,7 @@ class TestCli(unittest.TestCase):
             mock.patch.object(cli, "load_client_config", return_value=self.client_config()),
             mock.patch.object(cli, "infer_repo", return_value="herbie"),
             mock.patch.object(cli, "current_branch") as current_branch,
-            mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
+            mock.patch.object(cli, "fetch_report_records", return_value=reports),
             mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
         ):
             rc = cli.main(["list"])
@@ -795,8 +775,8 @@ class TestCli(unittest.TestCase):
         current_branch.assert_not_called()
         self.assertEqual(
             stdout.getvalue(),
-            "2026-04-19 12:34:56 main\n"
-            "2026-04-20 09:08:32 feature\n",
+            "2026-04-20 09:08 feature 12345678 https://reports/feature\n"
+            "2026-04-19 12:34 main abcdef12 https://reports/main\n",
         )
 
     def test_parse_log_entries_reads_api_response(self) -> None:
@@ -2383,12 +2363,12 @@ class TestServerRunNow(unittest.TestCase):
         self.addCleanup(shutil.rmtree, reports_dir)
         success = reports_dir / "herbie" / f"1713570001:main:{'a' * 8}"
         success.mkdir(parents=True)
-        (success / "nightly_info.json").write_text(json.dumps({"commit": "a" * 40}))
+        (success / "nightly_info.json").write_text(json.dumps({"commit": "a" * 40, "branch": "main"}))
         legacy = reports_dir / "herbie" / f"1713570002:feature:{'b' * 8}"
         legacy.mkdir()
 
         self.assertEqual(server.report_entries(reports_dir, "herbie"), [
-            {"commit": "a" * 40, "directory": f"1713570001:main:{'a' * 8}"},
+            {"commit": "a" * 40, "directory": f"1713570001:main:{'a' * 8}", "branch": "main"},
             {"commit": "b" * 8, "directory": f"1713570002:feature:{'b' * 8}"},
         ])
 
@@ -2397,7 +2377,9 @@ class TestServerRunNow(unittest.TestCase):
         reports_dir = Path(tempfile.mkdtemp(prefix="server-api-reports-"))
         self.addCleanup(shutil.rmtree, reports_dir)
         report_directory = "1713570001:main:feedface"
-        (reports_dir / "herbie" / report_directory).mkdir(parents=True)
+        report_path = reports_dir / "herbie" / report_directory
+        report_path.mkdir(parents=True)
+        (report_path / "nightly_info.json").write_text(json.dumps({"commit": "feedface", "branch": "main"}))
         runner = SimpleNamespace(report_dir=reports_dir, load=mock.Mock())
         request = SimpleNamespace(query={"repo": "herbie"})
 
@@ -2407,7 +2389,7 @@ class TestServerRunNow(unittest.TestCase):
         ):
             self.assertEqual(server.api_reports(), {
                 "commits": ["feedface"],
-                "reports": [{"commit": "feedface", "directory": report_directory}],
+                "reports": [{"commit": "feedface", "directory": report_directory, "branch": "main"}],
             })
         runner.load.assert_called_once_with()
 

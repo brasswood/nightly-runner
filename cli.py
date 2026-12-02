@@ -237,7 +237,40 @@ class ReportSummary:
     latest_url: str
 
 
-REPORT_DIRECTORY_RE = re.compile(r"(?P<timestamp>[0-9]+):[^/:\\]+:(?P<commit>[0-9a-f]{7,40})")
+@dataclass(frozen=True)
+class ReportRecord:
+    timestamp: int
+    branch: str
+    commit: str
+    directory: str
+    url: str
+
+
+REPORT_DIRECTORY_RE = re.compile(
+    r"(?P<timestamp>[0-9]+):(?P<branch>[^/:\\]+):(?P<commit>[0-9a-f]{7,40})"
+)
+
+
+def make_report_record(
+    commit: str,
+    directory: str,
+    branch: str | None,
+    client_config: ClientConfig,
+    repo: str,
+) -> ReportRecord:
+    match = REPORT_DIRECTORY_RE.fullmatch(directory)
+    if match is None or not (commit.startswith(match["commit"]) or match["commit"].startswith(commit)):
+        raise CliError("invalid report response")
+    if branch is None:
+        branch = match["branch"].replace("_25", "%").replace("_2f", "/")
+    path = REPORTS_PATH + urllib.parse.quote(repo, safe="") + "/" + urllib.parse.quote(directory, safe="") + "/"
+    return ReportRecord(
+        int(match["timestamp"]),
+        branch,
+        commit,
+        directory,
+        urllib.parse.urljoin(client_config.index_url, path),
+    )
 
 
 def summarize_report_entries(
@@ -268,26 +301,32 @@ def summarize_report_entries(
 
 
 def parse_report_entries(payload: dict[str, object], client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+    records = parse_report_records(payload, client_config, repo)
+    return summarize_report_entries(((record.commit, record.directory) for record in records), client_config, repo)
+
+
+def parse_report_records(
+    payload: dict[str, object], client_config: ClientConfig, repo: str,
+) -> list[ReportRecord]:
     reports = payload.get("reports")
     if not isinstance(reports, list):
         raise CliError("invalid report response")
-    entries: list[tuple[str, str]] = []
+    records: list[ReportRecord] = []
     for report in reports:
         if not isinstance(report, dict):
             raise CliError("invalid report response")
         commit = report.get("commit")
         directory = report.get("directory")
+        branch = report.get("branch")
         if (
             not isinstance(commit, str)
             or not re.fullmatch(r"[0-9a-f]{7,40}", commit)
             or not isinstance(directory, str)
+            or (branch is not None and not isinstance(branch, str))
         ):
             raise CliError("invalid report response")
-        match = REPORT_DIRECTORY_RE.fullmatch(directory)
-        if match is None or not (commit.startswith(match["commit"]) or match["commit"].startswith(commit)):
-            raise CliError("invalid report response")
-        entries.append((commit, directory))
-    return summarize_report_entries(entries, client_config, repo)
+        records.append(make_report_record(commit, directory, branch, client_config, repo))
+    return records
 
 
 class ReportDirectoryParser(HTMLParser):
@@ -301,20 +340,25 @@ class ReportDirectoryParser(HTMLParser):
 
 
 def parse_report_directory_index(index: str, client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+    records = parse_report_directory_records(index, client_config, repo)
+    return summarize_report_entries(((record.commit, record.directory) for record in records), client_config, repo)
+
+
+def parse_report_directory_records(index: str, client_config: ClientConfig, repo: str) -> list[ReportRecord]:
     parser = ReportDirectoryParser()
     parser.feed(index)
-    entries: list[tuple[str, str]] = []
+    records: list[ReportRecord] = []
     for href in parser.hrefs:
         path = urllib.parse.urlsplit(href).path
         if path.endswith("/"):
             name = urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1])
             match = REPORT_DIRECTORY_RE.fullmatch(name)
             if match:
-                entries.append((match["commit"], name))
-    return summarize_report_entries(entries, client_config, repo)
+                records.append(make_report_record(match["commit"], name, None, client_config, repo))
+    return records
 
 
-def fetch_report_summaries(client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+def fetch_report_records(client_config: ClientConfig, repo: str) -> list[ReportRecord]:
     query = urllib.parse.urlencode({"repo": repo})
     index_path = REPORTS_PATH + urllib.parse.quote(repo, safe="") + "/"
     try:
@@ -322,10 +366,15 @@ def fetch_report_summaries(client_config: ClientConfig, repo: str) -> list[Repor
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
-        return parse_report_directory_index(client_config.fetch(index_path), client_config, repo)
+        return parse_report_directory_records(client_config.fetch(index_path), client_config, repo)
     if "reports" not in payload:
-        return parse_report_directory_index(client_config.fetch(index_path), client_config, repo)
-    return parse_report_entries(payload, client_config, repo)
+        return parse_report_directory_records(client_config.fetch(index_path), client_config, repo)
+    return parse_report_records(payload, client_config, repo)
+
+
+def fetch_report_summaries(client_config: ClientConfig, repo: str) -> list[ReportSummary]:
+    records = fetch_report_records(client_config, repo)
+    return summarize_report_entries(((record.commit, record.directory) for record in records), client_config, repo)
 
 
 def resolve_history_report_revisions(
@@ -1125,20 +1174,75 @@ def cmd_download(client_config: ClientConfig, repo: str, selector: RunSelector) 
     return 0
 
 
+def report_date_bound(values: list[str] | None, *, is_from: bool) -> float | None:
+    if values is None:
+        return None
+    option = "--from-date" if is_from else "--to-date"
+    if len(values) > 2:
+        raise CliError(f"{option} accepts a date and optional time")
+
+    report_date = datetime.date.today()
+    time_value: str | None = None
+    if values:
+        first = values[0]
+        if ":" in first:
+            if len(values) != 1:
+                raise CliError(f"{option} time cannot be followed by another value")
+            time_value = first
+        else:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", first):
+                raise CliError(f"{option} date must use YYYY-MM-DD")
+            try:
+                report_date = datetime.date.fromisoformat(first)
+            except ValueError as exc:
+                raise CliError(f"{option} date must use YYYY-MM-DD") from exc
+            if len(values) == 2:
+                time_value = values[1]
+
+    if time_value is not None:
+        if not re.fullmatch(r"[0-9]{2}:[0-9]{2}", time_value):
+            raise CliError(f"{option} time must use HH:MM")
+        try:
+            report_time = datetime.time.fromisoformat(time_value)
+        except ValueError as exc:
+            raise CliError(f"{option} time must use HH:MM") from exc
+        return datetime.datetime.combine(report_date, report_time).timestamp()
+    if is_from:
+        return datetime.datetime.combine(report_date, datetime.time.min).timestamp()
+    next_day = report_date + datetime.timedelta(days=1)
+    return datetime.datetime.combine(next_day, datetime.time.min).timestamp() - 1
+
+
 def cmd_list(
     client_config: ClientConfig,
     repo: str,
-    selector: RunSelector,
+    from_date: list[str] | None,
+    to_date: list[str] | None,
+    branch: str | None,
+    commit: str | None,
 ) -> int:
-    entries = list(itertools.islice(
-        matching_run_logs(iter_entries(client_config, repo, selector), repo, selector),
-        LOG_PAGE_SIZE,
-    ))
-    entries.reverse()
-    if not entries:
-        raise CliError(f"No runs found for repo {repo}.")
-    for run in entries:
-        print(f"{run.date:10} {run.time:8} {run.branch}")
+    from_timestamp = report_date_bound(from_date, is_from=True)
+    to_timestamp = report_date_bound(to_date, is_from=False)
+    if from_timestamp is not None and to_timestamp is not None and from_timestamp > to_timestamp:
+        raise CliError("--from-date must not be later than --to-date")
+
+    reports = fetch_report_records(client_config, repo)
+    if from_timestamp is not None:
+        reports = [report for report in reports if report.timestamp >= from_timestamp]
+    if to_timestamp is not None:
+        reports = [report for report in reports if report.timestamp <= to_timestamp]
+    if branch is not None:
+        reports = [report for report in reports if report.branch == branch]
+    if commit is not None:
+        normalized_commit = commit.lower()
+        reports = [
+            report for report in reports
+            if report.commit.startswith(normalized_commit) or normalized_commit.startswith(report.commit)
+        ]
+
+    for report in sorted(reports, key=lambda entry: (entry.timestamp, entry.branch, entry.commit), reverse=True):
+        local_time = datetime.datetime.fromtimestamp(report.timestamp).astimezone()
+        print(f"{local_time:%Y-%m-%d} {local_time:%H:%M} {report.branch} {report.commit} {report.url}")
     return 0
 
 
@@ -1309,8 +1413,17 @@ def build_parser() -> argparse.ArgumentParser:
     sync_parser = subparsers.add_parser("sync", help="Start a sync-with-GitHub dry run from the web UI.")
     sync_parser.add_argument("--wait", action="store_true", help="Wait until the sync finishes.")
 
-    list_parser = subparsers.add_parser("list", help="List runs for a repo.")
-    add_run_selector_args(list_parser)
+    list_parser = subparsers.add_parser("list", help="List published reports for a repo.")
+    list_parser.add_argument(
+        "--from-date", nargs="*", metavar="DATE_OR_TIME",
+        help="Include reports from [YYYY-MM-DD] [HH:MM] onward; omitted date means today.",
+    )
+    list_parser.add_argument(
+        "--to-date", nargs="*", metavar="DATE_OR_TIME",
+        help="Include reports through [YYYY-MM-DD] [HH:MM]; omitted date means today.",
+    )
+    list_parser.add_argument("--branch", help="Only include reports for this branch.")
+    list_parser.add_argument("--commit", help="Only include reports for this commit or commit prefix.")
 
     start_parser = subparsers.add_parser(
         "start",
@@ -1391,9 +1504,9 @@ def main(argv: list[str] | None = None) -> int:
             args.branch = current_branch(".")
         if args.command == "start":
             return cmd_start(client_config, repo, args.branch, args.wait)
-        selector = RunSelector(args.branch, args.date, args.time)
         if args.command == "list":
-            return cmd_list(client_config, repo, selector)
+            return cmd_list(client_config, repo, args.from_date, args.to_date, args.branch, args.commit)
+        selector = RunSelector(args.branch, args.date, args.time)
         if args.command == "log":
             return cmd_log(client_config, repo, selector, args.follow)
         if args.command == "status":
