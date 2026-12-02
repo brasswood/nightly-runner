@@ -380,21 +380,11 @@ class TestCli(unittest.TestCase):
             "2026-04-20 09:00 feature/test abcdef04 https://reports/start\n",
         )
 
-    def test_cmd_list_accepts_partial_date_filters(self) -> None:
-        entries = [
-            log_name(
-                name="2026-08-19-123456-1-herbie-taylor-order0.log",
-                url="/logs/august.log",
-            ),
-            log_name(
-                name="2026-09-20-123456-1-herbie-taylor-order0.log",
-                url="/logs/september.log",
-            ),
-            log_name(
-                name="2027-08-21-123456-1-herbie-taylor-order0.log",
-                url="/logs/next-year.log",
-            ),
-        ]
+    def test_report_date_bounds_include_whole_days_and_allow_time_only(self) -> None:
+        start = cli.report_date_bound(["2026-04-20"], is_from=True)
+        end = cli.report_date_bound(["2026-04-20"], is_from=False)
+        self.assertEqual(start, datetime.datetime(2026, 4, 20).timestamp())
+        self.assertEqual(end, datetime.datetime(2026, 4, 21).timestamp() - 1)
 
         with mock.patch.object(
             cli,
