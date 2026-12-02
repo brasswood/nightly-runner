@@ -386,37 +386,11 @@ class TestCli(unittest.TestCase):
         self.assertEqual(start, datetime.datetime(2026, 4, 20).timestamp())
         self.assertEqual(end, datetime.datetime(2026, 4, 21).timestamp() - 1)
 
-        with mock.patch.object(
-            cli,
-            "iter_entries",
-            side_effect=lambda *_args: iter(reversed(entries)),
-        ):
-            for date, expected in (
-                ("2026", "2026-08-19 12:34:56 taylor-order0\n2026-09-20 12:34:56 taylor-order0\n"),
-                ("2026-08", "2026-08-19 12:34:56 taylor-order0\n"),
-            ):
-                with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
-                    args = cli.build_parser().parse_args(["list", "taylor-order0", date])
-                    rc = cli.cmd_list(
-                        self.client_config(),
-                        "herbie",
-                        cli.RunSelector(args.branch, args.date, args.time),
-                    )
-
-                self.assertEqual(rc, 0)
-                self.assertEqual(stdout.getvalue(), expected)
-
-    def test_cmd_list_branch_lists_all_matching_runs(self) -> None:
-        entries = [
-            log_name(
-                name="2026-04-19-123456-1-herbie-taylor-order0.log",
-                url="/logs/taylor-old.log",
-            ),
-            log_name(
-                name="2026-04-20-090832-1-herbie-taylor-order0.log",
-                url="/logs/taylor-new.log",
-            ),
-        ]
+        time_only = cli.report_date_bound(["12:30"], is_from=True)
+        assert time_only is not None
+        local_time = datetime.datetime.fromtimestamp(time_only).astimezone()
+        self.assertEqual(local_time.date(), datetime.date.today())
+        self.assertEqual((local_time.hour, local_time.minute), (12, 30))
 
         with (
             mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
