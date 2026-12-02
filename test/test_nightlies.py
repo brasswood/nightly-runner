@@ -340,21 +340,18 @@ class TestCli(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(stderr.getvalue(), "error: curl failed with exit status 22\n")
 
-    def test_cmd_list_accepts_branch_date_and_time_filters(self) -> None:
-        entries = [
-            log_name(
-                name="2026-04-19-123456-1-herbie-main.log",
-                url="/logs/main.log",
-            ),
-            log_name(
-                name="2026-04-19-123456-1-herbie-taylor-order0.log",
-                url="/logs/taylor-old.log",
-            ),
-            log_name(
-                name="2026-04-20-090832-1-herbie-taylor-order0.log",
-                url="/logs/taylor-new.log",
-            ),
-        ]
+    def test_list_parser_accepts_optional_report_filters(self) -> None:
+        args = cli.build_parser().parse_args([
+            "list", "--from-date", "2026-04-20", "09:00", "--to-date", "12:30",
+            "--branch", "feature/test", "--commit", "deadbeef",
+        ])
+
+        self.assertEqual(args.from_date, ["2026-04-20", "09:00"])
+        self.assertEqual(args.to_date, ["12:30"])
+        self.assertEqual(args.branch, "feature/test")
+        self.assertEqual(args.commit, "deadbeef")
+        with self.assertRaises(SystemExit):
+            cli.build_parser().parse_args(["list", "feature", "2026-04-20"])
 
         with (
             mock.patch.object(cli, "iter_entries", return_value=iter(reversed(entries))),
