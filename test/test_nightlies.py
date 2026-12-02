@@ -2363,12 +2363,12 @@ class TestServerRunNow(unittest.TestCase):
         self.addCleanup(shutil.rmtree, reports_dir)
         success = reports_dir / "herbie" / f"1713570001:main:{'a' * 8}"
         success.mkdir(parents=True)
-        (success / "nightly_info.json").write_text(json.dumps({"commit": "a" * 40}))
+        (success / "nightly_info.json").write_text(json.dumps({"commit": "a" * 40, "branch": "main"}))
         legacy = reports_dir / "herbie" / f"1713570002:feature:{'b' * 8}"
         legacy.mkdir()
 
         self.assertEqual(server.report_entries(reports_dir, "herbie"), [
-            {"commit": "a" * 40, "directory": f"1713570001:main:{'a' * 8}"},
+            {"commit": "a" * 40, "directory": f"1713570001:main:{'a' * 8}", "branch": "main"},
             {"commit": "b" * 8, "directory": f"1713570002:feature:{'b' * 8}"},
         ])
 
@@ -2377,7 +2377,9 @@ class TestServerRunNow(unittest.TestCase):
         reports_dir = Path(tempfile.mkdtemp(prefix="server-api-reports-"))
         self.addCleanup(shutil.rmtree, reports_dir)
         report_directory = "1713570001:main:feedface"
-        (reports_dir / "herbie" / report_directory).mkdir(parents=True)
+        report_path = reports_dir / "herbie" / report_directory
+        report_path.mkdir(parents=True)
+        (report_path / "nightly_info.json").write_text(json.dumps({"commit": "feedface", "branch": "main"}))
         runner = SimpleNamespace(report_dir=reports_dir, load=mock.Mock())
         request = SimpleNamespace(query={"repo": "herbie"})
 
@@ -2387,7 +2389,7 @@ class TestServerRunNow(unittest.TestCase):
         ):
             self.assertEqual(server.api_reports(), {
                 "commits": ["feedface"],
-                "reports": [{"commit": "feedface", "directory": report_directory}],
+                "reports": [{"commit": "feedface", "directory": report_directory, "branch": "main"}],
             })
         runner.load.assert_called_once_with()
 
