@@ -1216,17 +1216,33 @@ def report_date_bound(values: list[str] | None, *, is_from: bool) -> float | Non
 def cmd_list(
     client_config: ClientConfig,
     repo: str,
-    selector: RunSelector,
+    from_date: list[str] | None,
+    to_date: list[str] | None,
+    branch: str | None,
+    commit: str | None,
 ) -> int:
-    entries = list(itertools.islice(
-        matching_run_logs(iter_entries(client_config, repo, selector), repo, selector),
-        LOG_PAGE_SIZE,
-    ))
-    entries.reverse()
-    if not entries:
-        raise CliError(f"No runs found for repo {repo}.")
-    for run in entries:
-        print(f"{run.date:10} {run.time:8} {run.branch}")
+    from_timestamp = report_date_bound(from_date, is_from=True)
+    to_timestamp = report_date_bound(to_date, is_from=False)
+    if from_timestamp is not None and to_timestamp is not None and from_timestamp > to_timestamp:
+        raise CliError("--from-date must not be later than --to-date")
+
+    reports = fetch_report_records(client_config, repo)
+    if from_timestamp is not None:
+        reports = [report for report in reports if report.timestamp >= from_timestamp]
+    if to_timestamp is not None:
+        reports = [report for report in reports if report.timestamp <= to_timestamp]
+    if branch is not None:
+        reports = [report for report in reports if report.branch == branch]
+    if commit is not None:
+        normalized_commit = commit.lower()
+        reports = [
+            report for report in reports
+            if report.commit.startswith(normalized_commit) or normalized_commit.startswith(report.commit)
+        ]
+
+    for report in sorted(reports, key=lambda entry: (entry.timestamp, entry.branch, entry.commit), reverse=True):
+        local_time = datetime.datetime.fromtimestamp(report.timestamp).astimezone()
+        print(f"{local_time:%Y-%m-%d} {local_time:%H:%M} {report.branch} {report.commit} {report.url}")
     return 0
 
 
@@ -1397,8 +1413,17 @@ def build_parser() -> argparse.ArgumentParser:
     sync_parser = subparsers.add_parser("sync", help="Start a sync-with-GitHub dry run from the web UI.")
     sync_parser.add_argument("--wait", action="store_true", help="Wait until the sync finishes.")
 
-    list_parser = subparsers.add_parser("list", help="List runs for a repo.")
-    add_run_selector_args(list_parser)
+    list_parser = subparsers.add_parser("list", help="List published reports for a repo.")
+    list_parser.add_argument(
+        "--from-date", nargs="*", metavar="DATE_OR_TIME",
+        help="Include reports from [YYYY-MM-DD] [HH:MM] onward; omitted date means today.",
+    )
+    list_parser.add_argument(
+        "--to-date", nargs="*", metavar="DATE_OR_TIME",
+        help="Include reports through [YYYY-MM-DD] [HH:MM]; omitted date means today.",
+    )
+    list_parser.add_argument("--branch", help="Only include reports for this branch.")
+    list_parser.add_argument("--commit", help="Only include reports for this commit or commit prefix.")
 
     start_parser = subparsers.add_parser(
         "start",
